@@ -43,6 +43,45 @@
             width: 100%;
             padding: 0 15px;
         }
+
+        /* ソート可能なテーブルヘッダのスタイル */
+        th.sortable {
+            cursor: pointer;
+            user-select: none;
+            white-space: nowrap;
+            transition: background-color 0.15s ease, color 0.15s ease;
+        }
+        th.sortable:hover {
+            background-color: #2c2c2c;
+            color: #90caf9;
+        }
+        th.sortable .sort-icon {
+            display: inline-block;
+            margin-left: 4px;
+            font-size: 0.8em;
+            color: #757575;
+        }
+        th.sortable.active {
+            color: #90caf9;
+        }
+        th.sortable.active .sort-icon {
+            color: #90caf9;
+        }
+
+        /* 数値・日付セルの整形 */
+        .cell-nowrap {
+            white-space: nowrap;
+        }
+        .cell-date {
+            white-space: nowrap;
+            line-height: 1.2;
+            font-size: 0.85rem;
+        }
+        .cell-date .date-year {
+            font-size: 0.75rem;
+            color: #9e9e9e;
+        }
+
         /* Modalのダークモード調整 */
         .modal-content {
             background-color: #1e1e1e;
@@ -96,20 +135,24 @@
         <div class="d-grid mx-auto">
             <a href="https://appstoreconnect.apple.com/trends/sales?measure=units_utc&period=hour&interval=hour" target="_blank" class="btn btn-link btn-block">Trends</a>
         </div>
-        <table class="table table-dark table-striped table-sm">
-            <thead>
-                <tr>
-                    <th scope="col">#</th>
-                    <th scope="col"></th>
-                    <th scope="col">タイトル</th>
-                    <th scope="col">評価</th>
-                    <th scope="col">評価数</th>
-                    <th scope="col">詳細</th>
-                </tr>
-            </thead>
-            <tbody id="app-list-body">
-            </tbody>
-        </table>
+        <div class="table-responsive">
+            <table class="table table-dark table-striped table-sm align-middle">
+                <thead>
+                    <tr>
+                        <th scope="col">#</th>
+                        <th scope="col"></th>
+                        <th scope="col">タイトル</th>
+                        <th scope="col" class="sortable" data-sort="releaseDate">公開日 <span class="sort-icon">⇅</span></th>
+                        <th scope="col" class="sortable" data-sort="currentVersionReleaseDate">更新日 <span class="sort-icon">⇅</span></th>
+                        <th scope="col">評価</th>
+                        <th scope="col" class="sortable" data-sort="userRatingCount">評価数 <span class="sort-icon">⇅</span></th>
+                        <th scope="col">詳細</th>
+                    </tr>
+                </thead>
+                <tbody id="app-list-body">
+                </tbody>
+            </table>
+        </div>
     </div>
 
     <div class="modal fade" id="appInfoModal" tabindex="-1" aria-labelledby="appInfoModalLabel" aria-hidden="true">
@@ -120,8 +163,11 @@
                     <button type="button" class="btn-close btn-close-white" data-bs-dismiss="modal" aria-label="Close"></button>
                 </div>
                 <div class="modal-body">
-                    <div class="mb-3">
+                    <div class="mb-2">
                         <strong>最新バージョン:</strong> <span id="modalVersion"></span>
+                    </div>
+                    <div class="mb-2">
+                        <strong>公開日:</strong> <span id="modalInitialReleaseDate"></span>
                     </div>
                     <div class="mb-3">
                         <strong>最終更新日:</strong> <span id="modalReleaseDate"></span>
@@ -141,7 +187,7 @@
     <script id="app-row-template" type="text/html">
         <tr>
             <td>{{index}}</td>
-            <td style="white-space: nowrap;">
+            <td class="cell-nowrap">
                 <img src="{{artworkUrl100}}" alt="App Icon" style="width: 60px; height: 60px; border-radius: 12px;">
             </td>
             <td>
@@ -153,18 +199,17 @@
                 <a href="https://appstoreconnect.apple.com/apps/{{trackId}}/analytics/metrics?measureKey=totalDownloads&dateSpec=d7" target="_blank" class="btn btn-sm btn-link">7d</a>
                 <a href="https://appstoreconnect.apple.com/trends/sales?period=hour&interval=hour&endDate={{dateNow}}&startDate={{dateOneDayAgo}}&filter_content={{trackId}}" target="_blank" class="btn btn-sm btn-link">24h</a>
                 <a href="https://www.data.ai/apps/ios/app/{{trackId}}/ratings-over-time" target="_blank" class="btn btn-sm btn-link">Ratings</a>
-<!--                <a href="https://www.data.ai/apps/ios/app/{{trackId}}/ratings-over-time?country_code={{countryCode}}" target="_blank" class="btn btn-sm btn-link">Ratings</a> -->
                 <a href="https://x.com/search?q=url:apps.apple.com url:id{{trackId}}&f=live" target="_blank" class="btn btn-sm btn-link">Twitter</a>
-
-
-                
             </td>
-            <td>{{averageUserRating}}</td>
-            <td>{{userRatingCount}}</td>
+            <td class="cell-date">{{releaseDateHtml}}</td>
+            <td class="cell-date">{{currentVersionReleaseDateHtml}}</td>
+            <td class="cell-nowrap">{{averageUserRating}}</td>
+            <td class="cell-nowrap">{{userRatingCount}}</td>
             <td>
                 <button type="button" class="btn btn-sm info-btn" 
                     data-name="{{trackName}}" 
                     data-version="{{version}}" 
+                    data-initial-release="{{releaseDate}}"
                     data-release="{{currentVersionReleaseDate}}" 
                     data-desc="{{description}}">
                     ℹ️
@@ -178,21 +223,121 @@
         const $appListBody = $('#app-list-body');
         const $countryButtons = $('#country-buttons');
         const $appRowTemplate = $('#app-row-template').html();
+        
         let currentCountry = 'us';
+        let currentApps = []; // 取得したアプリデータを保持する配列
+        
+        // ソート状態管理（初期値は公開日の降順）
+        let sortKey = 'releaseDate';
+        let sortOrder = 'desc'; // 'asc' or 'desc'
 
         const urlParams = new URLSearchParams(window.location.search);
         const developerId = urlParams.get('developerId') || '939316877';
 
-        const formatDate = (date) => {
-            const d = new Date(date);
+        // 日付を YYYY/MM/DD 形式にフォーマット（multiline=true の場合は年で改行）
+        const formatDate = (dateStr, multiline = false) => {
+            if (!dateStr) return 'N/A';
+            const d = new Date(dateStr);
+            if (isNaN(d.getTime())) return 'N/A';
             const yyyy = d.getFullYear();
             const mm = String(d.getMonth() + 1).padStart(2, '0');
             const dd = String(d.getDate()).padStart(2, '0');
+            if (multiline) {
+                return `<span class="date-year">${yyyy}</span><br>${mm}/${dd}`;
+            }
             return `${yyyy}/${mm}/${dd}`;
         };
 
+        // ヘッダのソートアイコン表示を更新
+        const updateSortHeaderUI = () => {
+            $('th.sortable').each(function() {
+                const $th = $(this);
+                const key = $th.data('sort');
+                const $icon = $th.find('.sort-icon');
+
+                if (key === sortKey) {
+                    $th.addClass('active');
+                    $icon.text(sortOrder === 'asc' ? '▲' : '▼');
+                } else {
+                    $th.removeClass('active');
+                    $icon.text('⇅');
+                }
+            });
+        };
+
+        // 保持しているアプリリストを現在のソート条件で並べ替えて描画
+        const renderAppList = () => {
+            $appListBody.empty();
+
+            if (!currentApps || currentApps.length === 0) {
+                $appListBody.html('<tr><td colspan="8">該当するアプリが見つかりませんでした。</td></tr>');
+                return;
+            }
+
+            // ソート処理
+            const sortedApps = [...currentApps].sort((a, b) => {
+                let valA = 0;
+                let valB = 0;
+
+                if (sortKey === 'releaseDate' || sortKey === 'currentVersionReleaseDate') {
+                    valA = a[sortKey] ? new Date(a[sortKey]).getTime() : 0;
+                    valB = b[sortKey] ? new Date(b[sortKey]).getTime() : 0;
+                } else if (sortKey === 'userRatingCount') {
+                    valA = typeof a.userRatingCount === 'number' ? a.userRatingCount : 0;
+                    valB = typeof b.userRatingCount === 'number' ? b.userRatingCount : 0;
+                }
+
+                if (valA === valB) {
+                    // 同値の場合はtrackIdの降順をセカンダリソートとする
+                    return b.trackId - a.trackId;
+                }
+
+                return sortOrder === 'asc' ? valA - valB : valB - valA;
+            });
+
+            const now = new Date();
+            const oneYearAgo = new Date();
+            const oneDayAgo = new Date();
+            oneYearAgo.setFullYear(now.getFullYear() - 1);
+            oneDayAgo.setDate(now.getDate() - 1);
+
+            const dateToString = (date) => {
+                return date.getFullYear() + String(date.getMonth() + 1).padStart(2, '0') + String(date.getDate()).padStart(2, '0');
+            };
+
+            $.each(sortedApps, function(index, app) {
+                let rowHtml = $appRowTemplate;
+                rowHtml = rowHtml.replace(/{{index}}/g, index + 1);
+                rowHtml = rowHtml.replace(/{{artworkUrl100}}/g, app.artworkUrl100 || '');
+                rowHtml = rowHtml.replace(/{{trackName}}/g, app.trackName || 'N/A');
+                rowHtml = rowHtml.replace(/{{trackId}}/g, app.trackId);
+                rowHtml = rowHtml.replace(/{{releaseDateHtml}}/g, formatDate(app.releaseDate, true));
+                rowHtml = rowHtml.replace(/{{currentVersionReleaseDateHtml}}/g, formatDate(app.currentVersionReleaseDate, true));
+                rowHtml = rowHtml.replace(/{{releaseDate}}/g, formatDate(app.releaseDate, false));
+                rowHtml = rowHtml.replace(/{{currentVersionReleaseDate}}/g, formatDate(app.currentVersionReleaseDate, false));
+                rowHtml = rowHtml.replace(/{{averageUserRating}}/g, app.averageUserRating ? app.averageUserRating.toFixed(1) : 'N/A');
+                rowHtml = rowHtml.replace(/{{userRatingCount}}/g, typeof app.userRatingCount === 'number' ? app.userRatingCount.toLocaleString() : '0');
+                rowHtml = rowHtml.replace(/{{trackViewUrl}}/g, app.trackViewUrl || '#');
+                rowHtml = rowHtml.replace(/{{countryCode}}/g, currentCountry.toUpperCase());
+                
+                rowHtml = rowHtml.replace(/{{version}}/g, app.version || 'N/A');
+                const escapedDesc = (app.description || '').replace(/"/g, '&quot;').replace(/'/g, '&#39;');
+                rowHtml = rowHtml.replace(/{{description}}/g, escapedDesc);
+
+                rowHtml = rowHtml.replace(/{{dateOneYearAgo}}/g, dateToString(oneYearAgo));
+                rowHtml = rowHtml.replace(/{{dateOneDayAgo}}/g, dateToString(oneDayAgo));
+                rowHtml = rowHtml.replace(/{{dateNow}}/g, dateToString(now));
+                
+                $appListBody.append(rowHtml);
+            });
+
+            updateSortHeaderUI();
+        };
+
+        // APIからアプリ一覧を取得
         const fetchAndDisplayApps = (country) => {
             const apiUrl = `https://itunes.apple.com/lookup?id=${developerId}&entity=software&country=${country}&limit=200`;
+            $appListBody.html('<tr><td colspan="8" class="text-center py-4">読み込み中...</td></tr>');
 
             $.ajax({
                 url: apiUrl,
@@ -200,63 +345,45 @@
                 dataType: 'jsonp',
                 success: function(data) {
                     if (!data || !data.results) {
-                        $appListBody.html('<tr><td colspan="6">データの取得に失敗しました。</td></tr>');
+                        currentApps = [];
+                        $appListBody.html('<tr><td colspan="8">データの取得に失敗しました。</td></tr>');
                         return;
                     }
 
-                    const appList = data.results.sort((a, b) => b.trackId - a.trackId);
-                    $appListBody.empty();
-                    
-                    const now = new Date();
-                    const oneYearAgo = new Date();
-                    const oneDayAgo = new Date();
-                    oneYearAgo.setFullYear(now.getFullYear() - 1);
-                    oneDayAgo.setDate(now.getDate() - 1);
-
-                    const dateToString = (date) => {
-                        return date.getFullYear() + String(date.getMonth() + 1).padStart(2, '0') + String(date.getDate()).padStart(2, '0');
-                    };
-
-                    const softwareApps = appList.filter(app => app.kind === 'software');
-                    if (softwareApps.length === 0) {
-                        $appListBody.html('<tr><td colspan="6">該当するアプリが見つかりませんでした。</td></tr>');
-                        return;
-                    }
-
-                    $.each(softwareApps, function(index, app) {
-                        let rowHtml = $appRowTemplate;
-                        rowHtml = rowHtml.replace(/{{index}}/g, index + 1);
-                        rowHtml = rowHtml.replace(/{{artworkUrl100}}/g, app.artworkUrl100 || '');
-                        rowHtml = rowHtml.replace(/{{trackName}}/g, app.trackName || 'N/A');
-                        rowHtml = rowHtml.replace(/{{trackId}}/g, app.trackId);
-                        rowHtml = rowHtml.replace(/{{averageUserRating}}/g, app.averageUserRating ? app.averageUserRating.toFixed(1) : 'N/A');
-                        rowHtml = rowHtml.replace(/{{userRatingCount}}/g, app.userRatingCount || 'N/A');
-                        rowHtml = rowHtml.replace(/{{trackViewUrl}}/g, app.trackViewUrl || '#');
-                        rowHtml = rowHtml.replace(/{{countryCode}}/g, currentCountry.toUpperCase());
-                        
-                        rowHtml = rowHtml.replace(/{{version}}/g, app.version || 'N/A');
-                        rowHtml = rowHtml.replace(/{{currentVersionReleaseDate}}/g, app.currentVersionReleaseDate ? formatDate(app.currentVersionReleaseDate) : 'N/A');
-                        const escapedDesc = (app.description || '').replace(/"/g, '&quot;').replace(/'/g, '&#39;');
-                        rowHtml = rowHtml.replace(/{{description}}/g, escapedDesc);
-
-                        rowHtml = rowHtml.replace(/{{dateOneYearAgo}}/g, dateToString(oneYearAgo));
-                        rowHtml = rowHtml.replace(/{{dateOneDayAgo}}/g, dateToString(oneDayAgo));
-                        rowHtml = rowHtml.replace(/{{dateNow}}/g, dateToString(now));
-                        
-                        $appListBody.append(rowHtml);
-                    });
+                    currentApps = data.results.filter(app => app.kind === 'software');
+                    renderAppList();
+                },
+                error: function() {
+                    currentApps = [];
+                    $appListBody.html('<tr><td colspan="8">通信エラーが発生しました。</td></tr>');
                 }
             });
 
-            // ボタンの状態更新
+            // 国選択ボタンの状態更新
             $countryButtons.find('.btn').removeClass('btn-primary').addClass('btn-outline-light');
             $countryButtons.find(`[data-country="${country}"]`).removeClass('btn-outline-light').addClass('btn-primary');
         };
 
+        // ヘッダクリック時のソートイベント
+        $('th.sortable').on('click', function() {
+            const clickedKey = $(this).data('sort');
+            if (sortKey === clickedKey) {
+                // 同じカラムをクリックした場合は昇順・降順を切り替え
+                sortOrder = sortOrder === 'asc' ? 'desc' : 'asc';
+            } else {
+                // 新しいカラムをクリックした場合は降順（新しい順・多い順）から開始
+                sortKey = clickedKey;
+                sortOrder = 'desc';
+            }
+            renderAppList();
+        });
+
+        // 詳細モーダル表示
         $(document).on('click', '.info-btn', function() {
             const btn = $(this);
             $('#modalAppName').text(btn.data('name'));
             $('#modalVersion').text(btn.data('version'));
+            $('#modalInitialReleaseDate').text(btn.data('initial-release'));
             $('#modalReleaseDate').text(btn.data('release'));
             $('#modalDescription').text(btn.data('desc'));
             
@@ -264,6 +391,7 @@
             infoModal.show();
         });
 
+        // 国切り替えイベント
         $countryButtons.on('click', 'a', function(event) {
             event.preventDefault();
             const selectedCountry = $(this).data('country');
@@ -273,6 +401,7 @@
             }
         });
 
+        // 初回読み込み
         fetchAndDisplayApps(currentCountry);
     });
 </script>
